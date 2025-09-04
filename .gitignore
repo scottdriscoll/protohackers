@@ -1,0 +1,58 @@
+# Build results
+bin/
+obj/
+out/
+Debug/
+Release/
+
+# Visual Studio files
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Rider / JetBrains IDE
+.idea/
+
+# Mac & Linux files
+.DS_Store
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+.nuget/
+
+# Other generated files
+TestResult*
+*.cache
+*.config
+*.dbmdl
+*.bak
+*.tmp
+*.temp
+*.pid
+*.svclog
+
+# Resharper
+_ReSharper*/
+*.DotSettings.user
+
+# Visual Studio Code
+.vscode/
+
+# Coverage reports
+*.coverage
+*.coveragexml
+coverage/
+
+# Publish output
+publish/
+
+.idea
