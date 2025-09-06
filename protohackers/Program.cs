@@ -1,5 +1,9 @@
-﻿using System.Net;
+﻿using System.ComponentModel.DataAnnotations;
+using Dto;
+using System.Net;
 using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 
 internal class Protohackers
 {
@@ -20,14 +24,71 @@ internal class Protohackers
 
     private static async Task HandleClient(TcpClient client)
     {
-        using var stream = client.GetStream();
-        var buffer = new byte[4096];
+        await using var stream = client.GetStream();
 
-        int bytesRead;
-        while ((bytesRead = await stream.ReadAsync(buffer)) > 0)
+        var options = new JsonSerializerOptions
         {
-            await stream.WriteAsync(buffer, 0, bytesRead);
+            PropertyNameCaseInsensitive = true
+        };
+
+        while (true)
+        {
+            var line = await ReadLineAsync(stream);
+            var dto = JsonSerializer.Deserialize<Problem1RequestDto>(line, options);
+            Console.WriteLine(line);
+
+            var context = new ValidationContext(dto);
+            var results = new List<ValidationResult>();
+            var response = new Problem1ResponseDto();
+
+            bool isValid = Validator.TryValidateObject(dto, context, results, validateAllProperties: true) && dto.Number != null;
+
+            if (isValid && dto.Method == "isPrime")
+            {
+                response.method = "isPrime";
+                response.prime = IsPrime(dto.Number ?? 0);
+            }
+
+            string json = JsonSerializer.Serialize(response) + '\n';
+            Console.WriteLine(json);
+            byte[] data = Encoding.UTF8.GetBytes(json);
+            await stream.WriteAsync(data, 0, data.Length);
+
+            if (!isValid)
+                break;
         }
+
         client.Close();
+    }
+
+    private static bool IsPrime(double number) {
+        if (number <= 1 || number % 1 != 0)
+            return false;
+
+        for (int i = 2; i <= Math.Sqrt(number); i++) {
+            if (number % i == 0)
+                return false;
+        }
+
+        return true;
+    }
+
+    public static async Task<string> ReadLineAsync(Stream stream)
+    {
+        var buffer = new byte[1];
+        var sb = new StringBuilder();
+
+        while (true)
+        {
+            int bytesRead = await stream.ReadAsync(buffer, 0, 1);
+            if (bytesRead == 0) break;
+
+            char c = (char)buffer[0];
+            if (c == '\n') break;
+
+            sb.Append(c);
+        }
+
+        return sb.ToString();
     }
 }
