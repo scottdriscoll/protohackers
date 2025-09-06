@@ -1,8 +1,7 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿using System.Buffers.Binary;
 using Dto;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 
 internal class Protohackers
@@ -15,80 +14,79 @@ internal class Protohackers
         listener.Start();
         Console.WriteLine($"Listening on 0.0.0.0:{port}...");
 
+        int clientNumber = 0;
+
         while (true)
         {
             var client = await listener.AcceptTcpClientAsync();
-            _ = HandleClient(client);
+            _ = HandleClient(client, clientNumber++);
         }
     }
 
-    private static async Task HandleClient(TcpClient client)
+    private static async Task HandleClient(TcpClient client, int clientNumber)
     {
+        Console.WriteLine($"Client {clientNumber} connected.");
         await using var stream = client.GetStream();
+        int Q = 0;
 
         var options = new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true
         };
+        
+        var list = new List<Problem2RequestDto>();
 
         while (true)
         {
-            var line = await ReadLineAsync(stream);
-            var dto = JsonSerializer.Deserialize<Problem1RequestDto>(line, options);
-            Console.WriteLine(line);
+            var dto = await ReadRequestAsync(stream);
+//            Console.WriteLine(dto.Letter + " " + dto.Number1 + " " + dto.Number2);
 
-            var context = new ValidationContext(dto);
-            var results = new List<ValidationResult>();
-            var response = new Problem1ResponseDto();
-
-            bool isValid = Validator.TryValidateObject(dto, context, results, validateAllProperties: true) && dto.Number != null;
-
-            if (isValid && dto.Method == "isPrime")
+            if (dto.Letter == 'I')
             {
-                response.method = "isPrime";
-                response.prime = IsPrime(dto.Number ?? 0);
+                list.Add(dto);
             }
+            else if (dto.Letter == 'Q')
+            {
+                Q++;
+                Console.WriteLine($"********************************** {clientNumber} {Q} *************************");
+                var query = list.Where(x => x.Number1 >= dto.Number1 && x.Number1 <= dto.Number2);
+                var count = query.Count();
+                double mean = count > 0 
+                    ? query.Sum(x => (long)x.Number2) / (double)count 
+                    : 0;
+                Console.WriteLine(mean);
 
-            string json = JsonSerializer.Serialize(response) + '\n';
-            Console.WriteLine(json);
-            byte[] data = Encoding.UTF8.GetBytes(json);
-            await stream.WriteAsync(data, 0, data.Length);
-
-            if (!isValid)
-                break;
+                var buffer = new byte[4];
+                BinaryPrimitives.WriteInt32BigEndian(buffer, Convert.ToInt32(mean));
+                await stream.WriteAsync(buffer, 0, buffer.Length);
+            }
         }
 
         client.Close();
     }
 
-    private static bool IsPrime(double number) {
-        if (number <= 1 || number % 1 != 0)
-            return false;
-
-        for (int i = 2; i <= Math.Sqrt(number); i++) {
-            if (number % i == 0)
-                return false;
-        }
-
-        return true;
-    }
-
-    public static async Task<string> ReadLineAsync(Stream stream)
+    public static async Task<Problem2RequestDto?> ReadRequestAsync(Stream stream)
     {
-        var buffer = new byte[1];
-        var sb = new StringBuilder();
+        var buffer = new byte[9];
+        int totalRead = 0;
 
-        while (true)
+        while (totalRead < buffer.Length)
         {
-            int bytesRead = await stream.ReadAsync(buffer, 0, 1);
-            if (bytesRead == 0) break;
-
-            char c = (char)buffer[0];
-            if (c == '\n') break;
-
-            sb.Append(c);
+            int read = await stream.ReadAsync(buffer, totalRead, buffer.Length - totalRead);
+            if (read == 0)
+            {
+                return null;
+            }
+            totalRead += read;
         }
 
-        return sb.ToString();
+        var dto = new Problem2RequestDto
+        {
+            Letter = (char)buffer[0],
+            Number1 = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(1, 4)),
+            Number2 = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(5, 4))
+        };
+
+        return dto;
     }
 }
