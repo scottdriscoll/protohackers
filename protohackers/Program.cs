@@ -1,92 +1,129 @@
-﻿using System.Buffers.Binary;
-using Dto;
+﻿using Exceptions;
 using System.Net;
 using System.Net.Sockets;
-using System.Text.Json;
+using Model;
+using Utils;
 
 internal class Protohackers
 {
+    static readonly object _clientsLock = new();
+    static List<Problem3Client> _clientList = new();
+    
     static async Task Main()
     {
         const int port = 12222;
+        
         var listener = new TcpListener(IPAddress.Any, port);
 
         listener.Start();
         Console.WriteLine($"Listening on 0.0.0.0:{port}...");
 
-        int clientNumber = 0;
-
         while (true)
         {
             var client = await listener.AcceptTcpClientAsync();
-            _ = HandleClient(client, clientNumber++);
+            _ = HandleClient(client);
         }
     }
 
-    private static async Task HandleClient(TcpClient client, int clientNumber)
+    private static async Task HandleClient(TcpClient client)
     {
-        Console.WriteLine($"Client {clientNumber} connected.");
-        await using var stream = client.GetStream();
-        int Q = 0;
+        string prompt = "Welcome to budgetchat! What shall I call you?";
 
-        var options = new JsonSerializerOptions
+        await using var stream = client.GetStream();
+        await SocketStuff.WriteString(stream, prompt);
+        string name = String.Empty;
+        Guid guid = Guid.NewGuid();
+        try
         {
-            PropertyNameCaseInsensitive = true
+            name = await SocketStuff.ReadString(stream);
+        } catch (Exception)
+        {
+            return;
+        }
+
+        if (!IsNameValid(name))
+        {
+            Console.WriteLine($"Invalid name {name}");
+            client.Close();
+            return;
+        }
+        Console.WriteLine($"{name} joined the room");
+
+        var model = new Problem3Client
+        {
+            Name = name,
+            Stream = stream,
+            Id = guid
         };
         
-        var list = new List<Problem2RequestDto>();
+        await Broadcast($"* {name} has entered the room", model);
+
+        string currentUsers = "* The room contains: ";
+        lock (_clientsLock)
+        {
+            foreach (var user in _clientList)
+            {
+                currentUsers += $"{user.Name}, ";
+            }
+        }
+        if (currentUsers.EndsWith(", "))
+        {
+            currentUsers = currentUsers.Substring(0, currentUsers.Length - 2);
+        }
+
+        Console.WriteLine($"sending to {name}: \"{currentUsers}\"");
+        await SocketStuff.WriteString(stream, currentUsers);
+        
+        lock (_clientsLock)
+        {
+            _clientList.Add(model);
+        }
 
         while (true)
         {
-            var dto = await ReadRequestAsync(stream);
-//            Console.WriteLine(dto.Letter + " " + dto.Number1 + " " + dto.Number2);
-
-            if (dto.Letter == 'I')
+            try
             {
-                list.Add(dto);
+                string message = await SocketStuff.ReadString(stream);
+                await Broadcast($"[{name}] {message}", model);
             }
-            else if (dto.Letter == 'Q')
+            catch (Exception e)
             {
-                Q++;
-                Console.WriteLine($"********************************** {clientNumber} {Q} *************************");
-                var query = list.Where(x => x.Number1 >= dto.Number1 && x.Number1 <= dto.Number2);
-                var count = query.Count();
-                double mean = count > 0 
-                    ? query.Sum(x => (long)x.Number2) / (double)count 
-                    : 0;
-                Console.WriteLine(mean);
+                Console.WriteLine($"{name} disconnected");
+                string message = $"* {name} has left the room";
+                await Broadcast(message, model);
+                client.Close();
+                lock (_clientsLock)
+                {
+                    _clientList.Remove(model);
+                }
 
-                var buffer = new byte[4];
-                BinaryPrimitives.WriteInt32BigEndian(buffer, Convert.ToInt32(mean));
-                await stream.WriteAsync(buffer, 0, buffer.Length);
+                break;
             }
         }
-
-        client.Close();
     }
 
-    public static async Task<Problem2RequestDto?> ReadRequestAsync(Stream stream)
+    private static async Task Broadcast(string message, Problem3Client sender)
     {
-        var buffer = new byte[9];
-        int totalRead = 0;
-
-        while (totalRead < buffer.Length)
+        if (String.IsNullOrEmpty(message))
+            return;
+        List<Problem3Client> snapshot;
+        lock (_clientsLock)
         {
-            int read = await stream.ReadAsync(buffer, totalRead, buffer.Length - totalRead);
-            if (read == 0)
-            {
-                return null;
-            }
-            totalRead += read;
+            snapshot = _clientList.ToList();
         }
 
-        var dto = new Problem2RequestDto
+        foreach (var client in snapshot)
         {
-            Letter = (char)buffer[0],
-            Number1 = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(1, 4)),
-            Number2 = BinaryPrimitives.ReadInt32BigEndian(buffer.AsSpan(5, 4))
-        };
+            if (client.Id != sender.Id)
+            {
+                Console.WriteLine($"sending from {sender.Name} to {client.Name}: \"{message}\"");
+                await SocketStuff.WriteString(client.Stream, message);
+            }
+        }
+    }
 
-        return dto;
+    private static bool IsNameValid(string name)
+    {
+        return !string.IsNullOrEmpty(name) && name.All(char.IsLetterOrDigit);
     }
 }
